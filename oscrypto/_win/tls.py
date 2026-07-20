@@ -85,20 +85,11 @@ class _TLSDowngradeError(TLSVerificationError):
 
 class _TLSRetryError(TLSError):
 
-    """
-    TLSv1.2 on Windows 7 and 8 seems to have isuses with some DHE_RSA
-    ServerKeyExchange messages due to variable length integer encoding. This
-    exception is used to trigger a reconnection to attempt the handshake again.
-    """
 
     pass
 
 
 class TLSSession(object):
-    """
-    A TLS session object that multiple TLSSocket objects can share for the
-    sake of session reuse
-    """
 
     _protocols = None
     _ciphers = None
@@ -197,85 +188,7 @@ class TLSSession(object):
         self._obtain_credentials()
 
     def _obtain_credentials(self):
-        """
-        Obtains a credentials handle from secur32.dll for use with SChannel
-        """
-
-        protocol_values = {
-            'SSLv3': Secur32Const.SP_PROT_SSL3_CLIENT,
-            'TLSv1': Secur32Const.SP_PROT_TLS1_CLIENT,
-            'TLSv1.1': Secur32Const.SP_PROT_TLS1_1_CLIENT,
-            'TLSv1.2': Secur32Const.SP_PROT_TLS1_2_CLIENT,
-        }
-        protocol_bit_mask = 0
-        for key, value in protocol_values.items():
-            if key in self._protocols:
-                protocol_bit_mask |= value
-
-        algs = [
-            Secur32Const.CALG_AES_128,
-            Secur32Const.CALG_AES_256,
-            Secur32Const.CALG_3DES,
-            Secur32Const.CALG_SHA1,
-            Secur32Const.CALG_ECDHE,
-            Secur32Const.CALG_DH_EPHEM,
-            Secur32Const.CALG_RSA_KEYX,
-            Secur32Const.CALG_RSA_SIGN,
-            Secur32Const.CALG_ECDSA,
-            Secur32Const.CALG_DSS_SIGN,
-        ]
-        if 'TLSv1.2' in self._protocols:
-            algs.extend([
-                Secur32Const.CALG_SHA512,
-                Secur32Const.CALG_SHA384,
-                Secur32Const.CALG_SHA256,
-            ])
-
-        alg_array = new(secur32, 'ALG_ID[%s]' % len(algs))
-        for index, alg in enumerate(algs):
-            alg_array[index] = alg
-
-        flags = Secur32Const.SCH_USE_STRONG_CRYPTO | Secur32Const.SCH_CRED_NO_DEFAULT_CREDS
-        if not self._manual_validation and not self._extra_trust_roots:
-            flags |= Secur32Const.SCH_CRED_AUTO_CRED_VALIDATION
-        else:
-            flags |= Secur32Const.SCH_CRED_MANUAL_CRED_VALIDATION
-
-        schannel_cred_pointer = struct(secur32, 'SCHANNEL_CRED')
-        schannel_cred = unwrap(schannel_cred_pointer)
-
-        schannel_cred.dwVersion = Secur32Const.SCHANNEL_CRED_VERSION
-        schannel_cred.cCreds = 0
-        schannel_cred.paCred = null()
-        schannel_cred.hRootStore = null()
-        schannel_cred.cMappers = 0
-        schannel_cred.aphMappers = null()
-        schannel_cred.cSupportedAlgs = len(alg_array)
-        schannel_cred.palgSupportedAlgs = alg_array
-        schannel_cred.grbitEnabledProtocols = protocol_bit_mask
-        schannel_cred.dwMinimumCipherStrength = 0
-        schannel_cred.dwMaximumCipherStrength = 0
-        # Default session lifetime is 10 hours
-        schannel_cred.dwSessionLifespan = 0
-        schannel_cred.dwFlags = flags
-        schannel_cred.dwCredFormat = 0
-
-        cred_handle_pointer = new(secur32, 'CredHandle *')
-
-        result = secur32.AcquireCredentialsHandleW(
-            null(),
-            Secur32Const.UNISP_NAME,
-            Secur32Const.SECPKG_CRED_OUTBOUND,
-            null(),
-            schannel_cred_pointer,
-            null(),
-            null(),
-            cred_handle_pointer,
-            null()
-        )
-        handle_error(result)
-
-        self._credentials_handle = cred_handle_pointer
+        pass
 
     def __del__(self):
         if self._credentials_handle:
@@ -285,9 +198,6 @@ class TLSSession(object):
 
 
 class TLSSocket(object):
-    """
-    A wrapper around a socket.socket that adds TLS
-    """
 
     _socket = None
     _session = None
@@ -324,66 +234,7 @@ class TLSSocket(object):
 
     @classmethod
     def wrap(cls, socket, hostname, session=None):
-        """
-        Takes an existing socket and adds TLS
-
-        :param socket:
-            A socket.socket object to wrap with TLS
-
-        :param hostname:
-            A unicode string of the hostname or IP the socket is connected to
-
-        :param session:
-            An existing TLSSession object to allow for session reuse, specific
-            protocol or manual certificate validation
-
-        :raises:
-            ValueError - when any of the parameters contain an invalid value
-            TypeError - when any of the parameters are of the wrong type
-            OSError - when an error is returned by the OS crypto library
-        """
-
-        if not isinstance(socket, socket_.socket):
-            raise TypeError(pretty_message(
-                '''
-                socket must be an instance of socket.socket, not %s
-                ''',
-                type_name(socket)
-            ))
-
-        if not isinstance(hostname, str_cls):
-            raise TypeError(pretty_message(
-                '''
-                hostname must be a unicode string, not %s
-                ''',
-                type_name(hostname)
-            ))
-
-        if session is not None and not isinstance(session, TLSSession):
-            raise TypeError(pretty_message(
-                '''
-                session must be an instance of oscrypto.tls.TLSSession, not %s
-                ''',
-                type_name(session)
-            ))
-
-        new_socket = cls(None, None, session=session)
-        new_socket._socket = socket
-        new_socket._hostname = hostname
-
-        # Since we don't create the socket connection here, we can't try to
-        # reconnect with a lower version of the TLS protocol, so we just
-        # move the data to public exception type TLSVerificationError()
-        try:
-            new_socket._handshake()
-        except (_TLSDowngradeError) as e:
-            new_e = TLSVerificationError(e.message, e.certificate)
-            raise new_e
-        except (_TLSRetryError) as e:
-            new_e = TLSError(e.message)
-            raise new_e
-
-        return new_socket
+        pass
 
     def __init__(self, address, port, timeout=10, session=None):
         """
@@ -509,8 +360,6 @@ class TLSSocket(object):
         cert_chain_context_pointer = None
 
         try:
-            # We set up an in-memory store to pass as an extra store to grab
-            # certificates from when performing the verification
             store = crypt32.CertOpenStore(
                 Crypt32Const.CERT_STORE_PROV_MEMORY,
                 Crypt32Const.X509_ASN_ENCODING,
@@ -547,11 +396,6 @@ class TLSSocket(object):
             cert_context_pointer = unwrap(cert_context_pointer_pointer)
             cert_context_pointer = cast(crypt32, 'PCERT_CONTEXT', cert_context_pointer)
 
-            # We have to do a funky shuffle here because FILETIME from kernel32
-            # is different than FILETIME from crypt32 when using cffi. If we
-            # overwrite the "now_pointer" variable, cffi releases the backing
-            # memory and we end up getting a validation error about certificate
-            # expiration time.
             orig_now_pointer = new(kernel32, 'FILETIME *')
             kernel32.GetSystemTimeAsFileTime(orig_now_pointer)
             now_pointer = cast(crypt32, 'FILETIME *', orig_now_pointer)
@@ -594,9 +438,6 @@ class TLSSocket(object):
 
             cert_chain_context_pointer = unwrap(cert_chain_context_pointer_pointer)
 
-            # Unwrap the chain and if the final element in the chain is one of
-            # extra trust roots, set flags so that we trust the certificate even
-            # though it is not in the Trusted Roots store
             cert_chain_context = unwrap(cert_chain_context_pointer)
             num_chains = native(int, cert_chain_context.cChain)
             if num_chains == 1:
@@ -794,9 +635,6 @@ class TLSSocket(object):
 
                 if result == Secur32Const.SEC_E_INCOMPLETE_MESSAGE:
                     in_buffers[0].BufferType = Secur32Const.SECBUFFER_TOKEN
-                    # Windows 10 seems to fill the second input buffer with
-                    # a BufferType of SECBUFFER_MISSING (4), which if not
-                    # cleared causes the handshake to fail.
                     if in_buffers[1].BufferType != Secur32Const.SECBUFFER_EMPTY:
                         in_buffers[1].BufferType = Secur32Const.SECBUFFER_EMPTY
                         in_buffers[1].cbBuffer = 0
@@ -844,12 +682,6 @@ class TLSSocket(object):
                     raise_weak_signature(cert)
 
                 if result == Secur32Const.SEC_E_INVALID_TOKEN:
-                    # If an alert it present, there may have been a handshake
-                    # error due to the server using a certificate path with a
-                    # trust root using MD2 or MD5 combined with TLS 1.2. To
-                    # work around this, if the user allows anything other than
-                    # TLS 1.2, we just remove it from the acceptable protocols
-                    # and try again.
                     if out_buffers[1].cbBuffer > 0:
                         alert_bytes = bytes_from_buffer(out_buffers[1].pvBuffer, out_buffers[1].cbBuffer)
                         handshake_client_bytes += alert_bytes
@@ -867,10 +699,6 @@ class TLSSocket(object):
                         raise_protocol_error(handshake_server_bytes)
                     raise_handshake()
 
-                # These are semi-common errors with TLSv1.2 on Windows 7 an 8
-                # that appears to be due to poor handling of the
-                # ServerKeyExchange for DHE_RSA cipher suites. The solution
-                # is to retry the handshake.
                 if result == Secur32Const.SEC_E_BUFFER_TOO_SMALL or result == Secur32Const.SEC_E_MESSAGE_ALTERED:
                     if 'TLSv1.2' in self._session._protocols:
                         raise _TLSRetryError('TLS handshake failed')
@@ -901,7 +729,6 @@ class TLSSocket(object):
                     secur32.FreeContextBuffer(in_buffers[1].pvBuffer)
                     in_buffers[1].pvBuffer = null()
 
-                    # The handshake is complete, so discard any extra bytes
                     if result == Secur32Const.SEC_E_OK:
                         handshake_server_bytes = handshake_server_bytes[-extra_amount:]
 
@@ -1007,7 +834,6 @@ class TLSSocket(object):
 
         if self._context_handle_pointer is None:
 
-            # Allow the user to read any remaining decrypted data
             if self._decrypted_bytes != b'':
                 output = self._decrypted_bytes[0:max_length]
                 self._decrypted_bytes = self._decrypted_bytes[max_length:]
@@ -1015,10 +841,6 @@ class TLSSocket(object):
 
             self._raise_closed()
 
-        # The first time read is called, set up a single contiguous buffer that
-        # it used by DecryptMessage() to populate the three output buffers.
-        # Since we are creating the buffer, we do not need to free it other
-        # than allowing Python to GC it once this object is GCed.
         if not self._decrypt_data_buffer:
             self._decrypt_data_buffer = buffer_from_bytes(self._buffer_size)
             self._decrypt_desc, self._decrypt_buffers = self._create_buffers(4)
@@ -1027,8 +849,6 @@ class TLSSocket(object):
 
         to_recv = max(max_length, self._buffer_size)
 
-        # These variables are set to reduce dict access and function calls
-        # in the read loop. Also makes the code easier to read.
         null_value = null()
         buf0 = self._decrypt_buffers[0]
         buf1 = self._decrypt_buffers[1]
@@ -1057,13 +877,10 @@ class TLSSocket(object):
 
         self._decrypted_bytes = b''
 
-        # Don't block if we have buffered data available
         if output_len > 0 and not self.select_read(0):
             self._decrypted_bytes = b''
             return output
 
-        # This read loop will only be run if there wasn't enough
-        # buffered data to fulfill the requested max_length
         do_read = len(self._received_bytes) == 0
 
         while output_len < max_length:
@@ -1130,19 +947,14 @@ class TLSSocket(object):
             else:
                 self._received_bytes = self._received_bytes[data_len:]
 
-            # Here we reset the structs for the next call to DecryptMessage()
             _reset_buffers()
 
-            # If we have read something, but there is nothing left to read, we
-            # break so that we don't block for longer than necessary
             if self.select_read(0):
                 do_read = True
 
             if not do_read and len(self._received_bytes) == 0:
                 break
 
-        # If the output is more than we requested (because data is decrypted in
-        # blocks), we save the extra in a buffer
         if len(output) > max_length:
             self._decrypted_bytes = output[max_length:]
             output = output[0:max_length]
@@ -1162,7 +974,6 @@ class TLSSocket(object):
             timeout is not None.
         """
 
-        # If we have buffered data, we consider a read possible
         if len(self._decrypted_bytes) > 0:
             return True
 
@@ -1170,89 +981,13 @@ class TLSSocket(object):
         return len(read_ready) > 0
 
     def read_until(self, marker):
-        """
-        Reads data from the socket until a marker is found. Data read may
-        include data beyond the marker.
-
-        :param marker:
-            A byte string or regex object from re.compile(). Used to determine
-            when to stop reading. Regex objects are more inefficient since
-            they must scan the entire byte string of read data each time data
-            is read off the socket.
-
-        :return:
-            A byte string of the data read
-        """
-
-        if not isinstance(marker, byte_cls) and not isinstance(marker, Pattern):
-            raise TypeError(pretty_message(
-                '''
-                marker must be a byte string or compiled regex object, not %s
-                ''',
-                type_name(marker)
-            ))
-
-        output = b''
-
-        is_regex = isinstance(marker, Pattern)
-
-        while True:
-            if len(self._decrypted_bytes) > 0:
-                chunk = self._decrypted_bytes
-                self._decrypted_bytes = b''
-            else:
-                chunk = self.read(8192)
-
-            offset = len(output)
-            output += chunk
-
-            if is_regex:
-                match = marker.search(output)
-                if match is not None:
-                    end = match.end()
-                    break
-            else:
-                # If the marker was not found last time, we have to start
-                # at a position where the marker would have its final char
-                # in the newly read chunk
-                start = max(0, offset - len(marker) - 1)
-                match = output.find(marker, start)
-                if match != -1:
-                    end = match + len(marker)
-                    break
-
-        self._decrypted_bytes = output[end:] + self._decrypted_bytes
-        return output[0:end]
+        pass
 
     def read_line(self):
-        r"""
-        Reads a line from the socket, including the line ending of "\r\n", "\r",
-        or "\n"
-
-        :return:
-            A byte string of the next line from the socket
-        """
-
-        return self.read_until(_line_regex)
+        pass
 
     def read_exactly(self, num_bytes):
-        """
-        Reads exactly the specified number of bytes from the socket
-
-        :param num_bytes:
-            An integer - the exact number of bytes to read
-
-        :return:
-            A byte string of the data that was read
-        """
-
-        output = b''
-        remaining = num_bytes
-        while remaining > 0:
-            output += self.read(remaining)
-            remaining = num_bytes - len(output)
-
-        return output
+        pass
 
     def write(self, data):
         """
@@ -1345,12 +1080,9 @@ class TLSSocket(object):
 
         out_buffers = None
         try:
-            # ApplyControlToken fails with SEC_E_UNSUPPORTED_FUNCTION
-            # when called on Windows 7
             if _win_version_info >= (6, 2):
                 buffers = new(secur32, 'SecBuffer[1]')
 
-                # This is a SCHANNEL_SHUTDOWN token (DWORD of 1)
                 buffers[0].cbBuffer = 4
                 buffers[0].BufferType = Secur32Const.SECBUFFER_TOKEN
                 buffers[0].pvBuffer = cast(secur32, 'BYTE *', buffer_from_bytes(b'\x01\x00\x00\x00'))
@@ -1395,8 +1127,6 @@ class TLSSocket(object):
 
             token = bytes_from_buffer(out_buffers[0].pvBuffer, out_buffers[0].cbBuffer)
             try:
-                # If there is an error sending the shutdown, ignore it since the
-                # connection is likely gone at this point
                 self._socket.send(token)
             except (socket_.error):
                 pass
@@ -1433,44 +1163,7 @@ class TLSSocket(object):
                 self._socket = None
 
     def _read_certificates(self):
-        """
-        Reads end-entity and intermediate certificate information from the
-        TLS session
-        """
-
-        cert_context_pointer_pointer = new(crypt32, 'CERT_CONTEXT **')
-        result = secur32.QueryContextAttributesW(
-            self._context_handle_pointer,
-            Secur32Const.SECPKG_ATTR_REMOTE_CERT_CONTEXT,
-            cert_context_pointer_pointer
-        )
-        handle_error(result, TLSError)
-
-        cert_context_pointer = unwrap(cert_context_pointer_pointer)
-        cert_context_pointer = cast(crypt32, 'CERT_CONTEXT *', cert_context_pointer)
-        cert_context = unwrap(cert_context_pointer)
-
-        cert_data = bytes_from_buffer(cert_context.pbCertEncoded, native(int, cert_context.cbCertEncoded))
-        self._certificate = Asn1Certificate.load(cert_data)
-
-        self._intermediates = []
-
-        store_handle = None
-        try:
-            store_handle = cert_context.hCertStore
-            context_pointer = crypt32.CertEnumCertificatesInStore(store_handle, null())
-            while not is_null(context_pointer):
-                context = unwrap(context_pointer)
-                data = bytes_from_buffer(context.pbCertEncoded, native(int, context.cbCertEncoded))
-                # The cert store seems to include the end-entity certificate as
-                # the last entry, but we already have that from the struct.
-                if data != cert_data:
-                    self._intermediates.append(Asn1Certificate.load(data))
-                context_pointer = crypt32.CertEnumCertificatesInStore(store_handle, context_pointer)
-
-        finally:
-            if store_handle:
-                crypt32.CertCloseStore(store_handle, 0)
+        pass
 
     def _raise_closed(self):
         """
@@ -1485,109 +1178,47 @@ class TLSSocket(object):
 
     @property
     def certificate(self):
-        """
-        An asn1crypto.x509.Certificate object of the end-entity certificate
-        presented by the server
-        """
-
-        if self._context_handle_pointer is None:
-            self._raise_closed()
-
-        if self._certificate is None:
-            self._read_certificates()
-
-        return self._certificate
+        pass
 
     @property
     def intermediates(self):
-        """
-        A list of asn1crypto.x509.Certificate objects that were presented as
-        intermediates by the server
-        """
-
-        if self._context_handle_pointer is None:
-            self._raise_closed()
-
-        if self._certificate is None:
-            self._read_certificates()
-
-        return self._intermediates
+        pass
 
     @property
     def cipher_suite(self):
-        """
-        A unicode string of the IANA cipher suite name of the negotiated
-        cipher suite
-        """
-
-        return self._cipher_suite
+        pass
 
     @property
     def protocol(self):
-        """
-        A unicode string of: "TLSv1.2", "TLSv1.1", "TLSv1", "SSLv3"
-        """
-
-        return self._protocol
+        pass
 
     @property
     def compression(self):
-        """
-        A boolean if compression is enabled
-        """
-
-        return self._compression
+        pass
 
     @property
     def session_id(self):
-        """
-        A unicode string of "new" or "reused" or None for no ticket
-        """
-
-        return self._session_id
+        pass
 
     @property
     def session_ticket(self):
-        """
-        A unicode string of "new" or "reused" or None for no ticket
-        """
-
-        return self._session_ticket
+        pass
 
     @property
     def session(self):
-        """
-        The oscrypto.tls.TLSSession object used for this connection
-        """
-
-        return self._session
+        pass
 
     @property
     def hostname(self):
-        """
-        A unicode string of the TLS server domain name or IP address
-        """
-
-        return self._hostname
+        pass
 
     @property
     def port(self):
-        """
-        An integer of the port number the socket is connected to
-        """
-
-        return self.socket.getpeername()[1]
+        pass
 
     @property
     def socket(self):
-        """
-        The underlying socket.socket connection
-        """
-
-        if self._context_handle_pointer is None:
-            self._raise_closed()
-
-        return self._socket
+        pass
 
     def __del__(self):
         self.close()

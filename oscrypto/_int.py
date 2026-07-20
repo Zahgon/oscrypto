@@ -1,11 +1,5 @@
 # coding: utf-8
 
-"""
-Function to fill ensure integers converted to a byte string are a specific
-width. Exports the following items:
-
- - fill_width()
-"""
 
 from __future__ import unicode_literals, division, absolute_import, print_function
 

@@ -229,9 +229,6 @@ def _cast_pointer_p(value):
 
 
 class CFHelpers():
-    """
-    Namespace for core foundation helpers
-    """
 
     _native_map = {}
 
@@ -252,66 +249,11 @@ class CFHelpers():
 
     @staticmethod
     def cf_number_to_number(value):
-        """
-        Converts a CFNumber object to a python float or integer
-
-        :param value:
-            The CFNumber object
-
-        :return:
-            A python number (float or integer)
-        """
-
-        type_ = CoreFoundation.CFNumberGetType(_cast_pointer_p(value))
-        c_type = {
-            1: c_byte,              # kCFNumberSInt8Type
-            2: ctypes.c_short,      # kCFNumberSInt16Type
-            3: ctypes.c_int32,      # kCFNumberSInt32Type
-            4: ctypes.c_int64,      # kCFNumberSInt64Type
-            5: ctypes.c_float,      # kCFNumberFloat32Type
-            6: ctypes.c_double,     # kCFNumberFloat64Type
-            7: c_byte,              # kCFNumberCharType
-            8: ctypes.c_short,      # kCFNumberShortType
-            9: ctypes.c_int,        # kCFNumberIntType
-            10: c_long,             # kCFNumberLongType
-            11: ctypes.c_longlong,  # kCFNumberLongLongType
-            12: ctypes.c_float,     # kCFNumberFloatType
-            13: ctypes.c_double,    # kCFNumberDoubleType
-            14: c_long,             # kCFNumberCFIndexType
-            15: ctypes.c_int,       # kCFNumberNSIntegerType
-            16: ctypes.c_double,    # kCFNumberCGFloatType
-        }[type_]
-        output = c_type(0)
-        CoreFoundation.CFNumberGetValue(_cast_pointer_p(value), type_, byref(output))
-        return output.value
+        pass
 
     @staticmethod
     def cf_dictionary_to_dict(dictionary):
-        """
-        Converts a CFDictionary object into a python dictionary
-
-        :param dictionary:
-            The CFDictionary to convert
-
-        :return:
-            A python dict
-        """
-
-        dict_length = CoreFoundation.CFDictionaryGetCount(dictionary)
-
-        keys = (CFTypeRef * dict_length)()
-        values = (CFTypeRef * dict_length)()
-        CoreFoundation.CFDictionaryGetKeysAndValues(
-            dictionary,
-            _cast_pointer_p(keys),
-            _cast_pointer_p(values)
-        )
-
-        output = {}
-        for index in range(0, dict_length):
-            output[CFHelpers.native(keys[index])] = CFHelpers.native(values[index])
-
-        return output
+        pass
 
     @classmethod
     def native(cls, value):
@@ -382,19 +324,7 @@ class CFHelpers():
 
     @staticmethod
     def cf_data_to_bytes(value):
-        """
-        Extracts a bytestring from a CFData object
-
-        :param value:
-            A CFData object
-
-        :return:
-            A byte string
-        """
-
-        start = CoreFoundation.CFDataGetBytePtr(value)
-        num_bytes = CoreFoundation.CFDataGetLength(value)
-        return string_at(start, num_bytes)
+        pass
 
     @staticmethod
     def cf_data_from_bytes(bytes_):
@@ -416,35 +346,7 @@ class CFHelpers():
 
     @staticmethod
     def cf_dictionary_from_pairs(pairs):
-        """
-        Creates a CFDictionaryRef object from a list of 2-element tuples
-        representing the key and value. Each key should be a CFStringRef and each
-        value some sort of CF* type.
-
-        :param pairs:
-            A list of 2-element tuples
-
-        :return:
-            A CFDictionaryRef
-        """
-
-        length = len(pairs)
-        keys = []
-        values = []
-        for pair in pairs:
-            key, value = pair
-            keys.append(key)
-            values.append(value)
-        keys = (CFStringRef * length)(*keys)
-        values = (CFTypeRef * length)(*values)
-        return CoreFoundation.CFDictionaryCreate(
-            CoreFoundation.kCFAllocatorDefault,
-            _cast_pointer_p(byref(keys)),
-            _cast_pointer_p(byref(values)),
-            length,
-            kCFTypeDictionaryKeyCallBacks,
-            kCFTypeDictionaryValueCallBacks
-        )
+        pass
 
     @staticmethod
     def cf_array_from_list(values):
@@ -469,19 +371,4 @@ class CFHelpers():
 
     @staticmethod
     def cf_number_from_integer(integer):
-        """
-        Creates a CFNumber object from an integer
-
-        :param integer:
-            The integer to create the CFNumber for
-
-        :return:
-            A CFNumber
-        """
-
-        integer_as_long = c_long(integer)
-        return CoreFoundation.CFNumberCreate(
-            CoreFoundation.kCFAllocatorDefault,
-            kCFNumberCFIndexType,
-            byref(integer_as_long)
-        )
+        pass

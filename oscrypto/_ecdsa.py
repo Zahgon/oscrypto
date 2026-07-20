@@ -29,16 +29,13 @@ if sys.version_info < (3,):
 
 else:
     def chr_cls(num):
-        return bytes([num])
+        pass
 
 
 _backend = backend()
 
 
 if _backend != 'winlegacy':
-    # This pure-Python ECDSA code is only suitable for use on client machines,
-    # and is only needed on Windows 5.x (XP/2003). For testing sake it is
-    # possible to force use of it on newer versions of Windows.
     raise SystemError('Pure-python ECDSA code is only for Windows XP/2003')
 
 
@@ -65,405 +62,23 @@ CURVE_EXTRA_BITS = {
 
 
 def ec_generate_pair(curve):
-    """
-    Generates a EC public/private key pair
-
-    :param curve:
-        A unicode string. Valid values include "secp256r1", "secp384r1" and
-        "secp521r1".
-
-    :raises:
-        ValueError - when any of the parameters contain an invalid value
-        TypeError - when any of the parameters are of the wrong type
-
-    :return:
-        A 2-element tuple of (asn1crypto.keys.PublicKeyInfo,
-        asn1crypto.keys.PrivateKeyInfo)
-    """
-
-    if curve not in set(['secp256r1', 'secp384r1', 'secp521r1']):
-        raise ValueError(pretty_message(
-            '''
-            curve must be one of "secp256r1", "secp384r1", "secp521r1", not %s
-            ''',
-            repr(curve)
-        ))
-
-    curve_num_bytes = CURVE_BYTES[curve]
-    curve_base_point = {
-        'secp256r1': SECP256R1_BASE_POINT,
-        'secp384r1': SECP384R1_BASE_POINT,
-        'secp521r1': SECP521R1_BASE_POINT,
-    }[curve]
-
-    while True:
-        private_key_bytes = rand_bytes(curve_num_bytes)
-        private_key_int = int_from_bytes(private_key_bytes, signed=False)
-
-        if private_key_int > 0 and private_key_int < curve_base_point.order:
-            break
-
-    private_key_info = PrivateKeyInfo({
-        'version': 0,
-        'private_key_algorithm': PrivateKeyAlgorithm({
-            'algorithm': 'ec',
-            'parameters': ECDomainParameters(
-                name='named',
-                value=curve
-            )
-        }),
-        'private_key': ECPrivateKey({
-            'version': 'ecPrivkeyVer1',
-            'private_key': private_key_int
-        }),
-    })
-
-    ec_point = ec_compute_public_key_point(private_key_info)
-    private_key_info['private_key'].parsed['public_key'] = ec_point.copy()
-
-    return (ec_public_key_info(ec_point, curve), private_key_info)
+    pass
 
 
 def ec_compute_public_key_point(private_key):
-    """
-    Constructs the PublicKeyInfo for a PrivateKeyInfo
-
-    :param private_key:
-        An asn1crypto.keys.PrivateKeyInfo object
-
-    :raises:
-        ValueError - when any of the parameters contain an invalid value
-
-    :return:
-        An asn1crypto.keys.ECPointBitString object
-    """
-
-    if not isinstance(private_key, PrivateKeyInfo):
-        raise TypeError(pretty_message(
-            '''
-            private_key must be an instance of the
-            asn1crypto.keys.PrivateKeyInfo class, not %s
-            ''',
-            type_name(private_key)
-        ))
-
-    curve_type, details = private_key.curve
-
-    if curve_type == 'implicit_ca':
-        raise ValueError(pretty_message(
-            '''
-            Unable to compute public key for EC key using Implicit CA
-            parameters
-            '''
-        ))
-
-    if curve_type == 'specified':
-        raise ValueError(pretty_message(
-            '''
-            Unable to compute public key for EC key over a specified field
-            '''
-        ))
-
-    elif curve_type == 'named':
-        if details not in set(['secp256r1', 'secp384r1', 'secp521r1']):
-            raise ValueError(pretty_message(
-                '''
-                Named curve must be one of "secp256r1", "secp384r1", "secp521r1", not %s
-                ''',
-                repr(details)
-            ))
-
-        base_point = {
-            'secp256r1': SECP256R1_BASE_POINT,
-            'secp384r1': SECP384R1_BASE_POINT,
-            'secp521r1': SECP521R1_BASE_POINT,
-        }[details]
-
-    public_point = base_point * private_key['private_key'].parsed['private_key'].native
-    return ECPointBitString.from_coords(public_point.x, public_point.y)
+    pass
 
 
 def ec_public_key_info(public_key_point, curve):
-    """
-    Constructs the PublicKeyInfo for an ECPointBitString
-
-    :param private_key:
-        An asn1crypto.keys.ECPointBitString object
-
-    :param curve:
-        A unicode string of the curve name - one of secp256r1, secp384r1 or secp521r1
-
-    :raises:
-        ValueError - when any of the parameters contain an invalid value
-
-    :return:
-        An asn1crypto.keys.PublicKeyInfo object
-    """
-
-    if curve not in set(['secp256r1', 'secp384r1', 'secp521r1']):
-        raise ValueError(pretty_message(
-            '''
-            curve must be one of "secp256r1", "secp384r1", "secp521r1", not %s
-            ''',
-            repr(curve)
-        ))
-
-    return PublicKeyInfo({
-        'algorithm': PublicKeyAlgorithm({
-            'algorithm': 'ec',
-            'parameters': ECDomainParameters(
-                name='named',
-                value=curve
-            )
-        }),
-        'public_key': public_key_point,
-    })
+    pass
 
 
 def ecdsa_sign(private_key, data, hash_algorithm):
-    """
-    Generates an ECDSA signature in pure Python (thus slow)
-
-    :param private_key:
-        The PrivateKey to generate the signature with
-
-    :param data:
-        A byte string of the data the signature is for
-
-    :param hash_algorithm:
-        A unicode string of "sha1", "sha256", "sha384" or "sha512"
-
-    :raises:
-        ValueError - when any of the parameters contain an invalid value
-        TypeError - when any of the parameters are of the wrong type
-        OSError - when an error is returned by the OS crypto library
-
-    :return:
-        A byte string of the signature
-    """
-
-    if not hasattr(private_key, 'asn1') or not isinstance(private_key.asn1, PrivateKeyInfo):
-        raise TypeError(pretty_message(
-            '''
-            private_key must be an instance of the
-            oscrypto.asymmetric.PrivateKey class, not %s
-            ''',
-            type_name(private_key)
-        ))
-
-    curve_name = private_key.curve
-    if curve_name not in set(['secp256r1', 'secp384r1', 'secp521r1']):
-        raise ValueError(pretty_message(
-            '''
-            private_key does not use one of the named curves secp256r1,
-            secp384r1 or secp521r1
-            '''
-        ))
-
-    if not isinstance(data, byte_cls):
-        raise TypeError(pretty_message(
-            '''
-            data must be a byte string, not %s
-            ''',
-            type_name(data)
-        ))
-
-    if hash_algorithm not in set(['sha1', 'sha224', 'sha256', 'sha384', 'sha512']):
-        raise ValueError(pretty_message(
-            '''
-            hash_algorithm must be one of "sha1", "sha224", "sha256", "sha384",
-            "sha512", not %s
-            ''',
-            repr(hash_algorithm)
-        ))
-
-    hash_func = getattr(hashlib, hash_algorithm)
-
-    ec_private_key = private_key.asn1['private_key'].parsed
-    private_key_bytes = ec_private_key['private_key'].contents
-    private_key_int = ec_private_key['private_key'].native
-
-    curve_num_bytes = CURVE_BYTES[curve_name]
-    curve_base_point = {
-        'secp256r1': SECP256R1_BASE_POINT,
-        'secp384r1': SECP384R1_BASE_POINT,
-        'secp521r1': SECP521R1_BASE_POINT,
-    }[curve_name]
-
-    n = curve_base_point.order
-
-    # RFC 6979 section 3.2
-
-    # a.
-    digest = hash_func(data).digest()
-    hash_length = len(digest)
-
-    h = int_from_bytes(digest, signed=False) % n
-
-    # b.
-    V = b'\x01' * hash_length
-
-    # c.
-    K = b'\x00' * hash_length
-
-    # d.
-    K = hmac.new(K, V + b'\x00' + private_key_bytes + digest, hash_func).digest()
-
-    # e.
-    V = hmac.new(K, V, hash_func).digest()
-
-    # f.
-    K = hmac.new(K, V + b'\x01' + private_key_bytes + digest, hash_func).digest()
-
-    # g.
-    V = hmac.new(K, V, hash_func).digest()
-
-    # h.
-    r = 0
-    s = 0
-    while True:
-        # h. 1
-        T = b''
-
-        # h. 2
-        while len(T) < curve_num_bytes:
-            V = hmac.new(K, V, hash_func).digest()
-            T += V
-
-        # h. 3
-        k = int_from_bytes(T[0:curve_num_bytes], signed=False)
-        if k == 0 or k >= n:
-            continue
-
-        # Calculate the signature in the loop in case we need a new k
-        r = (curve_base_point * k).x % n
-        if r == 0:
-            continue
-
-        s = (inverse_mod(k, n) * (h + (private_key_int * r) % n)) % n
-        if s == 0:
-            continue
-
-        break
-
-    return DSASignature({'r': r, 's': s}).dump()
+    pass
 
 
 def ecdsa_verify(certificate_or_public_key, signature, data, hash_algorithm):
-    """
-    Verifies an ECDSA signature in pure Python (thus slow)
-
-    :param certificate_or_public_key:
-        A Certificate or PublicKey instance to verify the signature with
-
-    :param signature:
-        A byte string of the signature to verify
-
-    :param data:
-        A byte string of the data the signature is for
-
-    :param hash_algorithm:
-        A unicode string of "md5", "sha1", "sha256", "sha384" or "sha512"
-
-    :raises:
-        oscrypto.errors.SignatureError - when the signature is determined to be invalid
-        ValueError - when any of the parameters contain an invalid value
-        TypeError - when any of the parameters are of the wrong type
-        OSError - when an error is returned by the OS crypto library
-    """
-
-    has_asn1 = hasattr(certificate_or_public_key, 'asn1')
-    if not has_asn1 or not isinstance(certificate_or_public_key.asn1, (PublicKeyInfo, Certificate)):
-        raise TypeError(pretty_message(
-            '''
-            certificate_or_public_key must be an instance of the
-            oscrypto.asymmetric.PublicKey or oscrypto.asymmetric.Certificate
-            classes, not %s
-            ''',
-            type_name(certificate_or_public_key)
-        ))
-
-    curve_name = certificate_or_public_key.curve
-    if curve_name not in set(['secp256r1', 'secp384r1', 'secp521r1']):
-        raise ValueError(pretty_message(
-            '''
-            certificate_or_public_key does not use one of the named curves
-            secp256r1, secp384r1 or secp521r1
-            '''
-        ))
-
-    if not isinstance(signature, byte_cls):
-        raise TypeError(pretty_message(
-            '''
-            signature must be a byte string, not %s
-            ''',
-            type_name(signature)
-        ))
-
-    if not isinstance(data, byte_cls):
-        raise TypeError(pretty_message(
-            '''
-            data must be a byte string, not %s
-            ''',
-            type_name(data)
-        ))
-
-    if hash_algorithm not in set(['sha1', 'sha224', 'sha256', 'sha384', 'sha512']):
-        raise ValueError(pretty_message(
-            '''
-            hash_algorithm must be one of "sha1", "sha224", "sha256", "sha384",
-            "sha512", not %s
-            ''',
-            repr(hash_algorithm)
-        ))
-
-    asn1 = certificate_or_public_key.asn1
-    if isinstance(asn1, Certificate):
-        asn1 = asn1.public_key
-
-    curve_base_point = {
-        'secp256r1': SECP256R1_BASE_POINT,
-        'secp384r1': SECP384R1_BASE_POINT,
-        'secp521r1': SECP521R1_BASE_POINT,
-    }[curve_name]
-
-    x, y = asn1['public_key'].to_coords()
-    n = curve_base_point.order
-
-    # Validates that the point is valid
-    public_key_point = PrimePoint(curve_base_point.curve, x, y, n)
-
-    try:
-        signature = DSASignature.load(signature)
-        r = signature['r'].native
-        s = signature['s'].native
-    except (ValueError):
-        raise SignatureError('Signature is invalid')
-
-    invalid = 0
-
-    # Check r is valid
-    invalid |= r < 1
-    invalid |= r >= n
-
-    # Check s is valid
-    invalid |= s < 1
-    invalid |= s >= n
-
-    if invalid:
-        raise SignatureError('Signature is invalid')
-
-    hash_func = getattr(hashlib, hash_algorithm)
-
-    digest = hash_func(data).digest()
-
-    z = int_from_bytes(digest, signed=False) % n
-    w = inverse_mod(s, n)
-    u1 = (z * w) % n
-    u2 = (r * w) % n
-    hash_point = (curve_base_point * u1) + (public_key_point * u2)
-    if r != (hash_point.x % n):
-        raise SignatureError('Signature is invalid')
+    pass
 
 
 """
@@ -514,45 +129,10 @@ THE SOFTWARE.
 
 
 def inverse_mod(a, p):
-    """
-    Compute the modular inverse of a (mod p)
-
-    :param a:
-        An integer
-
-    :param p:
-        An integer
-
-    :return:
-        An integer
-    """
-
-    if a < 0 or p <= a:
-        a = a % p
-
-    # From Ferguson and Schneier, roughly:
-
-    c, d = a, p
-    uc, vc, ud, vd = 1, 0, 0, 1
-    while c != 0:
-        q, c, d = divmod(d, c) + (c,)
-        uc, vc, ud, vd = ud - q * uc, vd - q * vc, uc, vc
-
-    # At this point, d is the GCD, and ud*a+vd*p = d.
-    # If d == 1, this means that ud is a inverse.
-
-    assert d == 1
-    if ud > 0:
-        return ud
-    else:
-        return ud + p
+    pass
 
 
 class PrimeCurve():
-    """
-    Elliptic curve over a prime field. Characteristic two field curves are not
-    supported.
-    """
 
     def __init__(self, p, a, b):
         """
@@ -573,23 +153,10 @@ class PrimeCurve():
         self.b = b
 
     def contains(self, point):
-        """
-        :param point:
-            A Point object
-
-        :return:
-            Boolean if the point is on this curve
-        """
-
-        y2 = point.y * point.y
-        x3 = point.x * point.x * point.x
-        return (y2 - (x3 + self.a * point.x + self.b)) % self.p == 0
+        pass
 
 
 class PrimePoint():
-    """
-    A point on a prime-field elliptic curve
-    """
 
     def __init__(self, curve, x, y, order=None):
         """
@@ -611,7 +178,6 @@ class PrimePoint():
         self.y = y
         self.order = order
 
-        # self.curve is allowed to be None only for INFINITY:
         if self.curve:
             if not self.curve.contains(self):
                 raise ValueError('Invalid EC point')
@@ -642,7 +208,6 @@ class PrimePoint():
             A PrimePoint object
         """
 
-        # X9.62 B.3:
 
         if other == INFINITY:
             return self
@@ -674,11 +239,7 @@ class PrimePoint():
         """
 
         def leftmost_bit(x):
-            assert x > 0
-            result = 1
-            while result <= x:
-                result = 2 * result
-            return result // 2
+            pass
 
         e = other
         if self.order:
@@ -689,20 +250,17 @@ class PrimePoint():
             return INFINITY
         assert e > 0
 
-        # From X9.62 D.3.2:
 
         e3 = 3 * e
         negative_self = PrimePoint(self.curve, self.x, -self.y, self.order)
         i = leftmost_bit(e3) // 2
         result = self
-        # print "Multiplying %s by %d (e3 = %d):" % ( self, other, e3 )
         while i > 1:
             result = result.double()
             if (e3 & i) != 0 and (e & i) == 0:
                 result = result + self
             if (e3 & i) == 0 and (e & i) != 0:
                 result = result + negative_self
-            # print ". . . i = %d, result = %s" % ( i, result )
             i = i // 2
 
         return result
@@ -719,29 +277,12 @@ class PrimePoint():
         return self * other
 
     def double(self):
-        """
-        :return:
-            A PrimePoint object that is twice this point
-        """
-
-        # X9.62 B.3:
-
-        p = self.curve.p
-        a = self.curve.a
-
-        l_ = ((3 * self.x * self.x + a) * inverse_mod(2 * self.y, p)) % p
-
-        x3 = (l_ * l_ - 2 * self.x) % p
-        y3 = (l_ * (self.x - x3) - self.y) % p
-
-        return PrimePoint(self.curve, x3, y3)
+        pass
 
 
-# This one point is the Point At Infinity for all purposes:
 INFINITY = PrimePoint(None, None, None)
 
 
-# NIST Curve P-192:
 SECP192R1_CURVE = PrimeCurve(
     6277101735386680763835789423207666416083908700390324961279,
     -3,
@@ -755,7 +296,6 @@ SECP192R1_BASE_POINT = PrimePoint(
 )
 
 
-# NIST Curve P-224:
 SECP224R1_CURVE = PrimeCurve(
     26959946667150639794667015087019630673557916260026308143510066298881,
     -3,
@@ -769,7 +309,6 @@ SECP224R1_BASE_POINT = PrimePoint(
 )
 
 
-# NIST Curve P-256:
 SECP256R1_CURVE = PrimeCurve(
     115792089210356248762697446949407573530086143415290314195533631308867097853951,
     -3,
@@ -783,7 +322,6 @@ SECP256R1_BASE_POINT = PrimePoint(
 )
 
 
-# NIST Curve P-384:
 SECP384R1_CURVE = PrimeCurve(
     39402006196394479212279040100143613805079739270465446667948293404245721771496870329047266088258938001861606973112319,  # noqa
     -3,
@@ -797,7 +335,6 @@ SECP384R1_BASE_POINT = PrimePoint(
 )
 
 
-# NIST Curve P-521:
 SECP521R1_CURVE = PrimeCurve(
     6864797660130609714981900799081393217269435300143305409394463459185543183397656052122559640661454554977296311391480858037121987999716643812574028291115057151,  # noqa
     -3,

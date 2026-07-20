@@ -1,10 +1,5 @@
 # coding: utf-8
 
-"""
-Helper for formatting exception messages. Exports the following items:
-
- - pretty_message()
-"""
 
 from __future__ import unicode_literals, division, absolute_import, print_function
 
@@ -37,8 +32,6 @@ def pretty_message(string, *params):
 
     output = textwrap.dedent(string)
 
-    # Unwrap lines, taking into account bulleted lists, ordered lists and
-    # underlines consisting of = signs
     if output.find('\n') != -1:
         output = re.sub('(?<=\\S)\n(?=[^ \n\t\\d\\*\\-=])', ' ', output)
 

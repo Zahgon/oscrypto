@@ -58,8 +58,7 @@ def handle_sec_error(error, exception_class=None):
 
 
 def _extract_policy_properties(value):
-    properties_dict = Security.SecPolicyCopyProperties(value)
-    return CFHelpers.cf_dictionary_to_dict(properties_dict)
+    pass
 
 
 CFHelpers.register_native_mapping(

@@ -100,94 +100,7 @@ _socket_refs = {}
 
 
 def _read_callback(connection_id, data_buffer, data_length_pointer):
-    """
-    Callback called by Secure Transport to actually read the socket
-
-    :param connection_id:
-        An integer identifying the connection
-
-    :param data_buffer:
-        A char pointer FFI type to write the data to
-
-    :param data_length_pointer:
-        A size_t pointer FFI type of the amount of data to read. Will be
-        overwritten with the amount of data read on return.
-
-    :return:
-        An integer status code of the result - 0 for success
-    """
-
-    self = None
-    try:
-        self = _connection_refs.get(connection_id)
-        if not self:
-            socket = _socket_refs.get(connection_id)
-        else:
-            socket = self._socket
-
-        if not self and not socket:
-            return 0
-
-        bytes_requested = deref(data_length_pointer)
-
-        timeout = socket.gettimeout()
-        error = None
-        data = b''
-        try:
-            while len(data) < bytes_requested:
-                # Python 2 on Travis CI seems to have issues with blocking on
-                # recv() for longer than the socket timeout value, so we select
-                if timeout is not None and timeout > 0.0:
-                    read_ready, _, _ = select.select([socket], [], [], timeout)
-                    if len(read_ready) == 0:
-                        raise socket_.error(errno.EAGAIN, 'timed out')
-                chunk = socket.recv(bytes_requested - len(data))
-                data += chunk
-                if chunk == b'':
-                    if len(data) == 0:
-                        if timeout is None:
-                            return SecurityConst.errSSLClosedNoNotify
-                        return SecurityConst.errSSLClosedAbort
-                    break
-        except (socket_.error) as e:
-            error = e.errno
-
-        if error is not None and error != errno.EAGAIN:
-            if error == errno.ECONNRESET or error == errno.EPIPE:
-                return SecurityConst.errSSLClosedNoNotify
-            return SecurityConst.errSSLClosedAbort
-
-        if self and not self._done_handshake:
-            # SecureTransport doesn't bother to check if the TLS record header
-            # is valid before asking to read more data, which can result in
-            # connection hangs. Here we do basic checks to get around the issue.
-            if len(data) >= 3 and len(self._server_hello) == 0:
-                # Check to ensure it is an alert or handshake first
-                valid_record_type = data[0:1] in set([b'\x15', b'\x16'])
-                # Check if the protocol version is SSL 3.0 or TLS 1.0-1.3
-                valid_protocol_version = data[1:3] in set([
-                    b'\x03\x00',
-                    b'\x03\x01',
-                    b'\x03\x02',
-                    b'\x03\x03',
-                    b'\x03\x04'
-                ])
-                if not valid_record_type or not valid_protocol_version:
-                    self._server_hello += data + _read_remaining(socket)
-                    return SecurityConst.errSSLProtocol
-            self._server_hello += data
-
-        write_to_buffer(data_buffer, data)
-        pointer_set(data_length_pointer, len(data))
-
-        if len(data) != bytes_requested:
-            return SecurityConst.errSSLWouldBlock
-
-        return 0
-    except (KeyboardInterrupt) as e:
-        if self:
-            self._exception = e
-        return SecurityConst.errSSLClosedAbort
+    pass
 
 
 def _read_remaining(socket):
@@ -215,58 +128,7 @@ def _read_remaining(socket):
 
 
 def _write_callback(connection_id, data_buffer, data_length_pointer):
-    """
-    Callback called by Secure Transport to actually write to the socket
-
-    :param connection_id:
-        An integer identifying the connection
-
-    :param data_buffer:
-        A char pointer FFI type containing the data to write
-
-    :param data_length_pointer:
-        A size_t pointer FFI type of the amount of data to write. Will be
-        overwritten with the amount of data actually written on return.
-
-    :return:
-        An integer status code of the result - 0 for success
-    """
-
-    try:
-        self = _connection_refs.get(connection_id)
-        if not self:
-            socket = _socket_refs.get(connection_id)
-        else:
-            socket = self._socket
-
-        if not self and not socket:
-            return 0
-
-        data_length = deref(data_length_pointer)
-        data = bytes_from_buffer(data_buffer, data_length)
-
-        if self and not self._done_handshake:
-            self._client_hello += data
-
-        error = None
-        try:
-            sent = socket.send(data)
-        except (socket_.error) as e:
-            error = e.errno
-
-        if error is not None and error != errno.EAGAIN:
-            if error == errno.ECONNRESET or error == errno.EPIPE:
-                return SecurityConst.errSSLClosedNoNotify
-            return SecurityConst.errSSLClosedAbort
-
-        if sent != data_length:
-            pointer_set(data_length_pointer, sent)
-            return SecurityConst.errSSLWouldBlock
-
-        return 0
-    except (KeyboardInterrupt) as e:
-        self._exception = e
-        return SecurityConst.errSSLPeerUserCancelled
+    pass
 
 
 _read_callback_pointer = callback(Security, 'SSLReadFunc', _read_callback)
@@ -274,10 +136,6 @@ _write_callback_pointer = callback(Security, 'SSLWriteFunc', _write_callback)
 
 
 class TLSSession(object):
-    """
-    A TLS session object that multiple TLSSocket objects can share for the
-    sake of session reuse
-    """
 
     _protocols = None
     _ciphers = None
@@ -377,9 +235,6 @@ class TLSSession(object):
 
 
 class TLSSocket(object):
-    """
-    A wrapper around a socket.socket that adds TLS
-    """
 
     _socket = None
     _session = None
@@ -411,55 +266,7 @@ class TLSSocket(object):
 
     @classmethod
     def wrap(cls, socket, hostname, session=None):
-        """
-        Takes an existing socket and adds TLS
-
-        :param socket:
-            A socket.socket object to wrap with TLS
-
-        :param hostname:
-            A unicode string of the hostname or IP the socket is connected to
-
-        :param session:
-            An existing TLSSession object to allow for session reuse, specific
-            protocol or manual certificate validation
-
-        :raises:
-            ValueError - when any of the parameters contain an invalid value
-            TypeError - when any of the parameters are of the wrong type
-            OSError - when an error is returned by the OS crypto library
-        """
-
-        if not isinstance(socket, socket_.socket):
-            raise TypeError(pretty_message(
-                '''
-                socket must be an instance of socket.socket, not %s
-                ''',
-                type_name(socket)
-            ))
-
-        if not isinstance(hostname, str_cls):
-            raise TypeError(pretty_message(
-                '''
-                hostname must be a unicode string, not %s
-                ''',
-                type_name(hostname)
-            ))
-
-        if session is not None and not isinstance(session, TLSSession):
-            raise TypeError(pretty_message(
-                '''
-                session must be an instance of oscrypto.tls.TLSSession, not %s
-                ''',
-                type_name(session)
-            ))
-
-        new_socket = cls(None, None, session=session)
-        new_socket._socket = socket
-        new_socket._hostname = hostname
-        new_socket._handshake()
-
-        return new_socket
+        pass
 
     def __init__(self, address, port, timeout=10, session=None):
         """
@@ -587,7 +394,6 @@ class TLSSocket(object):
                 disable_auto_validation = True
                 explicit_validation = not self._session._manual_validation
 
-            # Ensure requested protocol support is set for the session
             if osx_version_info < (10, 8):
                 for protocol in ['SSLv2', 'SSLv3', 'TLSv1']:
                     protocol_const = _PROTOCOL_STRING_CONST_MAP[protocol]
@@ -626,7 +432,6 @@ class TLSSocket(object):
                     )
                     handle_sec_error(result)
 
-            # Disable all sorts of bad cipher suites
             supported_ciphers_pointer = new(Security, 'size_t *')
             result = Security.SSLGetNumberSupportedCiphers(session_context, supported_ciphers_pointer)
             handle_sec_error(result)
@@ -668,9 +473,6 @@ class TLSSocket(object):
             )
             handle_sec_error(result)
 
-            # Set a peer id from the session to allow for session reuse, the hostname
-            # is appended to prevent a bug on OS X 10.7 where it tries to reuse a
-            # connection even if the hostnames are different.
             peer_id = self._session._peer_id + self._hostname.encode('utf-8')
             result = Security.SSLSetPeerID(session_context, peer_id, len(peer_id))
             handle_sec_error(result)
@@ -706,7 +508,6 @@ class TLSSocket(object):
                 result = CoreFoundation.CFRelease(cf_string_hostname)
                 handle_cf_error(result)
 
-                # Create a new policy for OCSP checking to disable it
                 ocsp_oid_pointer = struct(Security, 'CSSM_OID')
                 ocsp_oid = unwrap(ocsp_oid_pointer)
                 ocsp_oid.Length = len(SecurityConst.APPLE_TP_REVOCATION_OCSP)
@@ -746,7 +547,6 @@ class TLSSocket(object):
                 result = Security.SecPolicySetValue(ocsp_policy_ref, cssm_data_pointer)
                 handle_sec_error(result)
 
-                # Create a new policy for CRL checking to disable it
                 crl_oid_pointer = struct(Security, 'CSSM_OID')
                 crl_oid = unwrap(crl_oid_pointer)
                 crl_oid.Length = len(SecurityConst.APPLE_TP_REVOCATION_CRL)
@@ -835,11 +635,6 @@ class TLSSocket(object):
                 SecurityConst.errSSLInternal,
             ])
 
-            # In testing, only errSSLXCertChainInvalid was ever returned for
-            # all of these different situations, however we include the others
-            # for completeness. To get the real reason we have to use the
-            # certificate from the handshake and use the deprecated function
-            # SecTrustGetCssmResultCode().
             if handshake_result in handshake_error_codes:
                 if trust_ref:
                     CoreFoundation.CFRelease(trust_ref)
@@ -878,7 +673,6 @@ class TLSSocket(object):
                     bad_hostname = result_code == SecurityConst.CSSMERR_APPLETP_HOSTNAME_MISMATCH
                     validity_too_long = result_code == SecurityConst.CSSMERR_TP_CERT_SUSPENDED
 
-                    # On macOS 10.12, some expired certificates return errSSLInternal
                     if osx_version_info >= (10, 12):
                         validity = cert['tbs_certificate']['validity']
                         not_before = validity['not_before'].chosen.native
@@ -992,8 +786,6 @@ class TLSSocket(object):
             raise
 
         finally:
-            # Trying to release crl_search_ref or ocsp_search_ref results in
-            # a segmentation fault, so we do not do that
 
             if ssl_policy_ref:
                 result = CoreFoundation.CFRelease(ssl_policy_ref)
@@ -1048,8 +840,6 @@ class TLSSocket(object):
             ))
 
         if self._session_context is None:
-            # Even if the session is closed, we can use
-            # buffered data to respond to read requests
             if self._decrypted_bytes != b'':
                 output = self._decrypted_bytes
                 self._decrypted_bytes = b''
@@ -1059,21 +849,16 @@ class TLSSocket(object):
 
         buffered_length = len(self._decrypted_bytes)
 
-        # If we already have enough buffered data, just use that
         if buffered_length >= max_length:
             output = self._decrypted_bytes[0:max_length]
             self._decrypted_bytes = self._decrypted_bytes[max_length:]
             return output
 
-        # Don't block if we have buffered data available, since it is ok to
-        # return less than the max_length
         if buffered_length > 0 and not self.select_read(0):
             output = self._decrypted_bytes
             self._decrypted_bytes = b''
             return output
 
-        # Only read enough to get the requested amount when
-        # combined with buffered data
         to_read = max_length - len(self._decrypted_bytes)
 
         read_buffer = buffer_from_bytes(to_read)
@@ -1115,7 +900,6 @@ class TLSSocket(object):
             timeout is not None.
         """
 
-        # If we have buffered data, we consider a read possible
         if len(self._decrypted_bytes) > 0:
             return True
 
@@ -1123,109 +907,16 @@ class TLSSocket(object):
         return len(read_ready) > 0
 
     def read_until(self, marker):
-        """
-        Reads data from the socket until a marker is found. Data read includes
-        the marker.
-
-        :param marker:
-            A byte string or regex object from re.compile(). Used to determine
-            when to stop reading. Regex objects are more inefficient since
-            they must scan the entire byte string of read data each time data
-            is read off the socket.
-
-        :return:
-            A byte string of the data read, including the marker
-        """
-
-        if not isinstance(marker, byte_cls) and not isinstance(marker, Pattern):
-            raise TypeError(pretty_message(
-                '''
-                marker must be a byte string or compiled regex object, not %s
-                ''',
-                type_name(marker)
-            ))
-
-        output = b''
-
-        is_regex = isinstance(marker, Pattern)
-
-        while True:
-            if len(self._decrypted_bytes) > 0:
-                chunk = self._decrypted_bytes
-                self._decrypted_bytes = b''
-            else:
-                to_read = self._os_buffered_size() or 8192
-                chunk = self.read(to_read)
-
-            offset = len(output)
-            output += chunk
-
-            if is_regex:
-                match = marker.search(output)
-                if match is not None:
-                    end = match.end()
-                    break
-            else:
-                # If the marker was not found last time, we have to start
-                # at a position where the marker would have its final char
-                # in the newly read chunk
-                start = max(0, offset - len(marker) - 1)
-                match = output.find(marker, start)
-                if match != -1:
-                    end = match + len(marker)
-                    break
-
-        self._decrypted_bytes = output[end:] + self._decrypted_bytes
-        return output[0:end]
+        pass
 
     def _os_buffered_size(self):
-        """
-        Returns the number of bytes of decrypted data stored in the Secure
-        Transport read buffer. This amount of data can be read from SSLRead()
-        without calling self._socket.recv().
-
-        :return:
-            An integer - the number of available bytes
-        """
-
-        num_bytes_pointer = new(Security, 'size_t *')
-        result = Security.SSLGetBufferedReadSize(
-            self._session_context,
-            num_bytes_pointer
-        )
-        handle_sec_error(result)
-
-        return deref(num_bytes_pointer)
+        pass
 
     def read_line(self):
-        r"""
-        Reads a line from the socket, including the line ending of "\r\n", "\r",
-        or "\n"
-
-        :return:
-            A byte string of the next line from the socket
-        """
-
-        return self.read_until(_line_regex)
+        pass
 
     def read_exactly(self, num_bytes):
-        """
-        Reads exactly the specified number of bytes from the socket
-
-        :param num_bytes:
-            An integer - the exact number of bytes to read
-
-        :return:
-            A byte string of the data that was read
-        """
-
-        output = b''
-        remaining = num_bytes
-        while remaining > 0:
-            output += self.read(remaining)
-            remaining = num_bytes - len(output)
-
-        return output
+        pass
 
     def write(self, data):
         """
@@ -1297,7 +988,6 @@ class TLSSocket(object):
         if self._session_context is None:
             return
 
-        # Ignore error during close in case other end closed already
         result = Security.SSLClose(self._session_context)
 
         if osx_version_info < (10, 8):
@@ -1344,56 +1034,7 @@ class TLSSocket(object):
                 del _socket_refs[self._connection_id]
 
     def _read_certificates(self):
-        """
-        Reads end-entity and intermediate certificate information from the
-        TLS session
-        """
-
-        trust_ref = None
-        cf_data_ref = None
-        result = None
-
-        try:
-            trust_ref_pointer = new(Security, 'SecTrustRef *')
-            result = Security.SSLCopyPeerTrust(
-                self._session_context,
-                trust_ref_pointer
-            )
-            handle_sec_error(result)
-
-            trust_ref = unwrap(trust_ref_pointer)
-
-            number_certs = Security.SecTrustGetCertificateCount(trust_ref)
-
-            self._intermediates = []
-
-            for index in range(0, number_certs):
-                sec_certificate_ref = Security.SecTrustGetCertificateAtIndex(
-                    trust_ref,
-                    index
-                )
-                cf_data_ref = Security.SecCertificateCopyData(sec_certificate_ref)
-
-                cert_data = CFHelpers.cf_data_to_bytes(cf_data_ref)
-
-                result = CoreFoundation.CFRelease(cf_data_ref)
-                handle_cf_error(result)
-                cf_data_ref = None
-
-                cert = Asn1Certificate.load(cert_data)
-
-                if index == 0:
-                    self._certificate = cert
-                else:
-                    self._intermediates.append(cert)
-
-        finally:
-            if trust_ref:
-                result = CoreFoundation.CFRelease(trust_ref)
-                handle_cf_error(result)
-            if cf_data_ref:
-                result = CoreFoundation.CFRelease(cf_data_ref)
-                handle_cf_error(result)
+        pass
 
     def _raise_closed(self):
         """
@@ -1410,109 +1051,47 @@ class TLSSocket(object):
 
     @property
     def certificate(self):
-        """
-        An asn1crypto.x509.Certificate object of the end-entity certificate
-        presented by the server
-        """
-
-        if self._session_context is None:
-            self._raise_closed()
-
-        if self._certificate is None:
-            self._read_certificates()
-
-        return self._certificate
+        pass
 
     @property
     def intermediates(self):
-        """
-        A list of asn1crypto.x509.Certificate objects that were presented as
-        intermediates by the server
-        """
-
-        if self._session_context is None:
-            self._raise_closed()
-
-        if self._certificate is None:
-            self._read_certificates()
-
-        return self._intermediates
+        pass
 
     @property
     def cipher_suite(self):
-        """
-        A unicode string of the IANA cipher suite name of the negotiated
-        cipher suite
-        """
-
-        return self._cipher_suite
+        pass
 
     @property
     def protocol(self):
-        """
-        A unicode string of: "TLSv1.2", "TLSv1.1", "TLSv1", "SSLv3"
-        """
-
-        return self._protocol
+        pass
 
     @property
     def compression(self):
-        """
-        A boolean if compression is enabled
-        """
-
-        return self._compression
+        pass
 
     @property
     def session_id(self):
-        """
-        A unicode string of "new" or "reused" or None for no ticket
-        """
-
-        return self._session_id
+        pass
 
     @property
     def session_ticket(self):
-        """
-        A unicode string of "new" or "reused" or None for no ticket
-        """
-
-        return self._session_ticket
+        pass
 
     @property
     def session(self):
-        """
-        The oscrypto.tls.TLSSession object used for this connection
-        """
-
-        return self._session
+        pass
 
     @property
     def hostname(self):
-        """
-        A unicode string of the TLS server domain name or IP address
-        """
-
-        return self._hostname
+        pass
 
     @property
     def port(self):
-        """
-        An integer of the port number the socket is connected to
-        """
-
-        return self.socket.getpeername()[1]
+        pass
 
     @property
     def socket(self):
-        """
-        The underlying socket.socket connection
-        """
-
-        if self._session_context is None:
-            self._raise_closed()
-
-        return self._socket
+        pass
 
     def __del__(self):
         self.close()

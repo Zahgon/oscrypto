@@ -1,8 +1,5 @@
 # coding: utf-8
 
-"""
-Exceptions and compatibility shims for consistently using ctypes and cffi
-"""
 
 from __future__ import unicode_literals, division, absolute_import, print_function
 
@@ -116,7 +113,7 @@ if ffi() == 'cffi':
         return False
 
     def errno():
-        return ffi.errno
+        pass
 
     def new(library, type_, value=None):
         ffi_obj = _get_ffi(library)
@@ -152,13 +149,7 @@ if ffi() == 'cffi':
         return ffi.buffer(struct_)[:]
 
     def struct_from_buffer(library, name, buffer):
-        ffi_obj = _get_ffi(library)
-        new_struct_pointer = ffi_obj.new('%s *' % name)
-        new_struct = new_struct_pointer[0]
-        struct_size = sizeof(library, new_struct)
-        struct_buffer = ffi_obj.buffer(new_struct_pointer)
-        struct_buffer[:] = ffi_obj.buffer(buffer, struct_size)[:]
-        return new_struct_pointer
+        pass
 
     def array_from_pointer(library, name, point, size):
         ffi_obj = _get_ffi(library)
@@ -323,7 +314,7 @@ else:
         return not bool(point)
 
     def errno():
-        return ctypes.get_errno()
+        pass
 
     def new(library, type_, value=None):
         is_pointer, is_array, type_ = _type_info(library, type_)
@@ -371,10 +362,7 @@ else:
         return ctypes.string_at(struct_, ctypes.sizeof(struct_.contents))
 
     def struct_from_buffer(library, type_, buffer):
-        class_ = getattr(library, type_)
-        value = class_()
-        ctypes.memmove(ctypes.addressof(value), buffer, ctypes.sizeof(class_))
-        return ctypes.pointer(value)
+        pass
 
     def array_from_pointer(library, type_, point, size):
         _, _, type_ = _type_info(library, type_)
@@ -419,10 +407,8 @@ def get_library(name, dylib_name, version):
         versioned = unversioned.replace('.dylib', '.%s.dylib' % version)
         mac_ver = tuple(map(int, platform.mac_ver()[0].split('.')))
         if not library and mac_ver >= (10, 16):
-            # On macOS 10.16+, find_library doesn't work, so we set a static path
             library = versioned
         elif mac_ver >= (10, 15) and library == unversioned:
-            # On macOS 10.15+, we want to strongly version since unversioned libcrypto has a non-stable ABI
             library = versioned
 
     return library
@@ -430,8 +416,5 @@ def get_library(name, dylib_name, version):
 
 class FFIEngineError(Exception):
 
-    """
-    An exception when trying to instantiate ctypes or cffi
-    """
 
     pass

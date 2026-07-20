@@ -85,10 +85,6 @@ def _homogenize_openssl3_error(error_tuple):
 
 
 class TLSSession(object):
-    """
-    A TLS session object that multiple TLSSocket objects can share for the
-    sake of session reuse
-    """
 
     _protocols = None
     _ciphers = None
@@ -199,7 +195,6 @@ class TLSSession(object):
 
             libssl.SSL_CTX_set_timeout(ssl_ctx, 600)
 
-            # Allow caching SSL sessions
             libssl.SSL_CTX_ctrl(
                 ssl_ctx,
                 LibsslConst.SSL_CTRL_SET_SESS_CACHE_MODE,
@@ -229,7 +224,6 @@ class TLSSession(object):
             verify_mode = LibsslConst.SSL_VERIFY_NONE if manual_validation else LibsslConst.SSL_VERIFY_PEER
             libssl.SSL_CTX_set_verify(ssl_ctx, verify_mode, null())
 
-            # Modern cipher suite list from https://wiki.mozilla.org/Security/Server_Side_TLS late August 2015
             result = libssl.SSL_CTX_set_cipher_list(
                 ssl_ctx,
                 (
@@ -286,38 +280,24 @@ class TLSSession(object):
 
 
 class TLSSocket(object):
-    """
-    A wrapper around a socket.socket that adds TLS
-    """
 
     _socket = None
 
-    # An oscrypto.tls.TLSSession object
     _session = None
 
-    # An OpenSSL SSL struct pointer
     _ssl = None
 
-    # OpenSSL memory bios used for reading/writing data to and
-    # from the socket
     _rbio = None
     _wbio = None
 
-    # Size of _bio_write_buffer and _read_buffer
     _buffer_size = 8192
 
-    # A buffer used to pull bytes out of the _wbio memory bio to
-    # be written to the socket
     _bio_write_buffer = None
 
-    # A buffer used to push bytes into the _rbio memory bio to
-    # be decrypted by OpenSSL
     _read_buffer = None
 
-    # Raw ciphertext from the socker that hasn't need fed to OpenSSL yet
     _raw_bytes = None
 
-    # Plaintext that has been decrypted, but not asked for yet
     _decrypted_bytes = None
 
     _hostname = None
@@ -331,62 +311,13 @@ class TLSSocket(object):
     _session_id = None
     _session_ticket = None
 
-    # If we explicitly asked for the connection to be closed
     _local_closed = False
 
     _gracefully_closed = False
 
     @classmethod
     def wrap(cls, socket, hostname, session=None):
-        """
-        Takes an existing socket and adds TLS
-
-        :param socket:
-            A socket.socket object to wrap with TLS
-
-        :param hostname:
-            A unicode string of the hostname or IP the socket is connected to
-
-        :param session:
-            An existing TLSSession object to allow for session reuse, specific
-            protocol or manual certificate validation
-
-        :raises:
-            ValueError - when any of the parameters contain an invalid value
-            TypeError - when any of the parameters are of the wrong type
-            OSError - when an error is returned by the OS crypto library
-        """
-
-        if not isinstance(socket, socket_.socket):
-            raise TypeError(pretty_message(
-                '''
-                socket must be an instance of socket.socket, not %s
-                ''',
-                type_name(socket)
-            ))
-
-        if not isinstance(hostname, str_cls):
-            raise TypeError(pretty_message(
-                '''
-                hostname must be a unicode string, not %s
-                ''',
-                type_name(hostname)
-            ))
-
-        if session is not None and not isinstance(session, TLSSession):
-            raise TypeError(pretty_message(
-                '''
-                session must be an instance of oscrypto.tls.TLSSession, not %s
-                ''',
-                type_name(session)
-            ))
-
-        new_socket = cls(None, None, session=session)
-        new_socket._socket = socket
-        new_socket._hostname = hostname
-        new_socket._handshake()
-
-        return new_socket
+        pass
 
     def __init__(self, address, port, timeout=10, session=None):
         """
@@ -585,8 +516,6 @@ class TLSSocket(object):
                         LibsslConst.SSL_F_SSL23_GET_SERVER_HELLO,
                         LibsslConst.SSL_R_SSLV3_ALERT_HANDSHAKE_FAILURE
                     )
-                    # OpenSSL 3.0 no longer has func codes, so this can be confused
-                    # with the following handler which needs to check for client auth
                     if libcrypto_version_info < (3, ) and info == handshake_error_info:
                         raise_handshake()
 
@@ -623,9 +552,6 @@ class TLSSocket(object):
                         )
                         cert_verify_failed_info = _homogenize_openssl3_error(cert_verify_failed_info)
 
-                    # It would appear that some versions of OpenSSL (such as on Fedora 30)
-                    # don't even have the MD5 digest algorithm included any longer? To
-                    # give a more useful error message we handle this specifically.
                     unknown_hash_algo_info = (
                         LibsslConst.ERR_LIB_ASN1,
                         LibsslConst.ASN1_F_ASN1_ITEM_VERIFY,
@@ -698,11 +624,6 @@ class TLSSocket(object):
                     self.close()
                     raise_dh_params()
 
-            # When saving the session for future requests, we use
-            # SSL_get1_session() variant to increase the reference count. This
-            # prevents the session from being freed when one connection closes
-            # before another is opened. However, since we increase the ref
-            # count, we also have to explicitly free any previous session.
             if self._session_id == 'new' or self._session_ticket == 'new':
                 if self._session._ssl_session:
                     libssl.SSL_SESSION_free(self._session._ssl_session)
@@ -712,8 +633,6 @@ class TLSSocket(object):
                 if self.certificate.hash_algo in set(['md5', 'md2']):
                     raise_weak_signature(self.certificate)
 
-                # OpenSSL does not do hostname or IP address checking in the end
-                # entity certificate, so we must perform that check
                 if not self.certificate.is_valid_domain_ip(self._hostname):
                     raise_hostname(self.certificate, self._hostname)
 
@@ -723,8 +642,6 @@ class TLSSocket(object):
                 self._ssl = None
                 self._rbio = None
                 self._wbio = None
-            # The BIOs are freed by SSL_free(), so we only need to free
-            # them if for some reason SSL_free() was not called
             else:
                 if self._rbio:
                     libssl.BIO_free(self._rbio)
@@ -779,11 +696,8 @@ class TLSSocket(object):
             try:
                 sent = self._socket.send(to_write)
             except (socket_.error) as e:
-                # Handle ECONNRESET and EPIPE
                 if e.errno == 104 or e.errno == 32:
                     raise_disconnect = True
-                # Handle EPROTOTYPE. Newer versions of macOS will return this
-                # if we try to call send() while the socket is being torn down
                 elif sys.platform == 'darwin' and e.errno == 41:
                     raise_disconnect = True
                 else:
@@ -824,7 +738,6 @@ class TLSSocket(object):
 
         buffered_length = len(self._decrypted_bytes)
 
-        # If we already have enough buffered data, just use that
         if buffered_length >= max_length:
             output = self._decrypted_bytes[0:max_length]
             self._decrypted_bytes = self._decrypted_bytes[max_length:]
@@ -833,21 +746,15 @@ class TLSSocket(object):
         if self._ssl is None:
             self._raise_closed()
 
-        # Don't block if we have buffered data available, since it is ok to
-        # return less than the max_length
         if buffered_length > 0 and not self.select_read(0):
             output = self._decrypted_bytes
             self._decrypted_bytes = b''
             return output
 
-        # Only read enough to get the requested amount when
-        # combined with buffered data
         to_read = min(self._buffer_size, max_length - buffered_length)
 
         output = self._decrypted_bytes
 
-        # The SSL_read() loop handles renegotiations, so we need to handle
-        # requests for both reads and writes
         again = True
         while again:
             again = False
@@ -896,7 +803,6 @@ class TLSSocket(object):
             timeout is not None.
         """
 
-        # If we have buffered data, we consider a read possible
         if len(self._decrypted_bytes) > 0:
             return True
 
@@ -904,92 +810,13 @@ class TLSSocket(object):
         return len(read_ready) > 0
 
     def read_until(self, marker):
-        """
-        Reads data from the socket until a marker is found. Data read includes
-        the marker.
-
-        :param marker:
-            A byte string or regex object from re.compile(). Used to determine
-            when to stop reading. Regex objects are more inefficient since
-            they must scan the entire byte string of read data each time data
-            is read off the socket.
-
-        :return:
-            A byte string of the data read, including the marker
-        """
-
-        if not isinstance(marker, byte_cls) and not isinstance(marker, Pattern):
-            raise TypeError(pretty_message(
-                '''
-                marker must be a byte string or compiled regex object, not %s
-                ''',
-                type_name(marker)
-            ))
-
-        output = b''
-
-        is_regex = isinstance(marker, Pattern)
-
-        while True:
-            if len(self._decrypted_bytes) > 0:
-                chunk = self._decrypted_bytes
-                self._decrypted_bytes = b''
-            else:
-                if self._ssl is None:
-                    self._raise_closed()
-                to_read = libssl.SSL_pending(self._ssl) or 8192
-                chunk = self.read(to_read)
-
-            offset = len(output)
-            output += chunk
-
-            if is_regex:
-                match = marker.search(output)
-                if match is not None:
-                    end = match.end()
-                    break
-            else:
-                # If the marker was not found last time, we have to start
-                # at a position where the marker would have its final char
-                # in the newly read chunk
-                start = max(0, offset - len(marker) - 1)
-                match = output.find(marker, start)
-                if match != -1:
-                    end = match + len(marker)
-                    break
-
-        self._decrypted_bytes = output[end:] + self._decrypted_bytes
-        return output[0:end]
+        pass
 
     def read_line(self):
-        r"""
-        Reads a line from the socket, including the line ending of "\r\n", "\r",
-        or "\n"
-
-        :return:
-            A byte string of the next line from the socket
-        """
-
-        return self.read_until(_line_regex)
+        pass
 
     def read_exactly(self, num_bytes):
-        """
-        Reads exactly the specified number of bytes from the socket
-
-        :param num_bytes:
-            An integer - the exact number of bytes to read
-
-        :return:
-            A byte string of the data that was read
-        """
-
-        output = b''
-        remaining = num_bytes
-        while remaining > 0:
-            output += self.read(remaining)
-            remaining = num_bytes - len(output)
-
-        return output
+        pass
 
     def write(self, data):
         """
@@ -1065,7 +892,6 @@ class TLSSocket(object):
         while True:
             result = libssl.SSL_shutdown(self._ssl)
 
-            # Don't be noisy if the socket is already closed
             try:
                 self._raw_write()
             except (TLSDisconnectError):
@@ -1093,7 +919,6 @@ class TLSSocket(object):
 
         libssl.SSL_free(self._ssl)
         self._ssl = None
-        # BIOs are freed by SSL_free()
         self._rbio = None
         self._wbio = None
 
@@ -1126,40 +951,7 @@ class TLSSocket(object):
                 self._socket = None
 
     def _read_certificates(self):
-        """
-        Reads end-entity and intermediate certificate information from the
-        TLS session
-        """
-
-        stack_pointer = libssl.SSL_get_peer_cert_chain(self._ssl)
-        if is_null(stack_pointer):
-            handle_openssl_error(0, TLSError)
-
-        if libcrypto_version_info < (1, 1):
-            number_certs = libssl.sk_num(stack_pointer)
-        else:
-            number_certs = libssl.OPENSSL_sk_num(stack_pointer)
-
-        self._intermediates = []
-
-        for index in range(0, number_certs):
-            if libcrypto_version_info < (1, 1):
-                x509_ = libssl.sk_value(stack_pointer, index)
-            else:
-                x509_ = libssl.OPENSSL_sk_value(stack_pointer, index)
-            buffer_size = libcrypto.i2d_X509(x509_, null())
-            cert_buffer = buffer_from_bytes(buffer_size)
-            cert_pointer = buffer_pointer(cert_buffer)
-            cert_length = libcrypto.i2d_X509(x509_, cert_pointer)
-            handle_openssl_error(cert_length)
-            cert_data = bytes_from_buffer(cert_buffer, cert_length)
-
-            cert = Asn1Certificate.load(cert_data)
-
-            if index == 0:
-                self._certificate = cert
-            else:
-                self._intermediates.append(cert)
+        pass
 
     def _raise_closed(self):
         """
@@ -1176,109 +968,47 @@ class TLSSocket(object):
 
     @property
     def certificate(self):
-        """
-        An asn1crypto.x509.Certificate object of the end-entity certificate
-        presented by the server
-        """
-
-        if self._ssl is None:
-            self._raise_closed()
-
-        if self._certificate is None:
-            self._read_certificates()
-
-        return self._certificate
+        pass
 
     @property
     def intermediates(self):
-        """
-        A list of asn1crypto.x509.Certificate objects that were presented as
-        intermediates by the server
-        """
-
-        if self._ssl is None:
-            self._raise_closed()
-
-        if self._certificate is None:
-            self._read_certificates()
-
-        return self._intermediates
+        pass
 
     @property
     def cipher_suite(self):
-        """
-        A unicode string of the IANA cipher suite name of the negotiated
-        cipher suite
-        """
-
-        return self._cipher_suite
+        pass
 
     @property
     def protocol(self):
-        """
-        A unicode string of: "TLSv1.2", "TLSv1.1", "TLSv1", "SSLv3"
-        """
-
-        return self._protocol
+        pass
 
     @property
     def compression(self):
-        """
-        A boolean if compression is enabled
-        """
-
-        return self._compression
+        pass
 
     @property
     def session_id(self):
-        """
-        A unicode string of "new" or "reused" or None for no ticket
-        """
-
-        return self._session_id
+        pass
 
     @property
     def session_ticket(self):
-        """
-        A unicode string of "new" or "reused" or None for no ticket
-        """
-
-        return self._session_ticket
+        pass
 
     @property
     def session(self):
-        """
-        The oscrypto.tls.TLSSession object used for this connection
-        """
-
-        return self._session
+        pass
 
     @property
     def hostname(self):
-        """
-        A unicode string of the TLS server domain name or IP address
-        """
-
-        return self._hostname
+        pass
 
     @property
     def port(self):
-        """
-        An integer of the port number the socket is connected to
-        """
-
-        return self.socket.getpeername()[1]
+        pass
 
     @property
     def socket(self):
-        """
-        The underlying socket.socket connection
-        """
-
-        if self._ssl is None:
-            self._raise_closed()
-
-        return self._socket
+        pass
 
     def __del__(self):
         self.close()
